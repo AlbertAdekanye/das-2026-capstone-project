@@ -1,82 +1,102 @@
-# Build 5: SQLite and the overselling fix
+# Build 4: Working REST API (in memory)
 
-*Week 8 of the course. Starts from the finished state of Build 4.*
+*Week 7 of the course. Starts from the finished state of Build 3.*
 
-**You deliver:** data stored in SQLite, and the last-ticket problem reproduced and then fixed.
+**You deliver:** an API that works end to end with data held in memory: create events and tiers, publish, search, book, pay with a mock payment, and cancel an unpaid booking.
 
-**You practise:** SQL, constraints, parameterised queries, atomic operations, concurrency.
+**You practise:** REST design, status codes, validation, `async`/`await`, separating routes from rules.
 
 **Done when**
-- A script shows 50 people trying to buy the last ticket, and exactly one succeeds.
-- A test proves it, and fails if the fix is removed.
-- Data survives a server restart.
+- Every call in `docs/api-examples.md` works with `curl`.
+- Errors always come back in the same shape.
+- `npm test` includes API-level tests.
 
 ## User stories in this build
 
-### S08: As an attendee, I want to be certain the last ticket is sold to only one person, so that nobody turns up to a full event
+Stories S02 to S06 now have to pass through the API as well, with the criteria from Build 2.
 
-- **Given** exactly 1 seat left
-  **When** 50 attendees try to book it at the same moment
-  **Then** exactly 1 booking succeeds, 49 get `SOLD_OUT`, and seats sold never exceeds capacity.
-- **Given** the database fix is removed
-  **When** the overselling test runs
-  **Then** the test fails.
+### S02: As an organizer, I want to create an event with title, city, venue and date, so that people can find it
+
+Criteria: see [Build 2](build-2.md). They must now also pass through the API.
+
+### S03: As an organizer, I want to add ticket tiers with a price and capacity, so that I can sell different kinds of ticket
+
+Criteria: see [Build 2](build-2.md). They must now also pass through the API.
+
+### S04: As an organizer, I want to publish and unpublish an event, so that I control when it goes public
+
+Criteria: see [Build 2](build-2.md). They must now also pass through the API.
+
+### S05: As an attendee, I want to search, filter and sort published events, so that I can find one I like
+
+Criteria: see [Build 2](build-2.md). They must now also pass through the API.
+
+### S06: As an attendee, I want to book a number of tickets from a tier, so that I get a place
+
+Criteria: see [Build 2](build-2.md). They must now also pass through the API.
+
+### S07: As an attendee, I want to pay for a booking (mock payment), so that the booking is confirmed
+
+- **Given** a pending booking
+  **When** the attendee pays with a valid mock card
+  **Then** the booking becomes paid and the reference code is shown.
+- **Given** a pending booking
+  **When** the mock card is declined
+  **Then** the request is rejected with `PAYMENT_DECLINED`, the booking stays pending, and the attendee can try again.
+- **Given** a cancelled booking
+  **When** someone tries to pay for it
+  **Then** the request is rejected with `INVALID_TRANSITION`.
+- **Given** a booking that is already paid
+  **When** the attendee pays again
+  **Then** the request is rejected and the card is charged only once.
 
 ## AI prompt
 
-Give your AI tool these files first: README.md, docs/user-stories.md, docs/build-5.md and everything in src/.
+Give your AI tool these files first: README.md, docs/user-stories.md, docs/build-4.md, docs/architecture.md and everything in src/.
 
 Then paste the prompt below. When it answers, do not trust it yet: read the code, run the checks in "Done when", and write what was wrong in `docs/ai-log.md`.
 
-### Prompt 1: move to SQLite and reproduce the problem
-
 ```text
-We are building Build 5 of the Event Ticketing capstone, in plain JavaScript
+We are building Build 4 of the Event Ticketing capstone, in plain JavaScript
 (ES modules, Node 22.13 or newer, no outside packages). Read README.md,
-docs/user-stories.md, docs/build-5.md and everything in src/ before you write
-anything.
+docs/user-stories.md, docs/build-4.md, docs/architecture.md and everything in
+src/ before you write anything. Follow the layer rules in the architecture doc.
 
-1. src/db/schema.sql and src/db/connection.js using node:sqlite. Tables for
-   users, events, ticket_tiers and bookings, with PRIMARY KEY, FOREIGN KEY,
-   UNIQUE and CHECK constraints. Include CHECK (sold >= 0 AND sold <= capacity).
+Build a working REST API that keeps its data in memory.
 
-2. src/repositories/sqlite.js with the same methods as memory.js, so the
-   services do not change. Every query uses placeholders (?). Never build SQL
-   by joining strings.
+1. src/repositories/memory.js: a repository with async methods for events,
+   tiers and bookings. Services receive the repository as an argument; they do
+   not import it.
 
-3. scripts/seed.js that fills the database once, and a "seed" script in
-   package.json. The server must keep its data after a restart.
+2. src/services/eventService.js and bookingService.js. All business rules live
+   here. Reuse the rules from src/domain/ (the state machine, search and
+   sorting). Do not copy them.
 
-4. scripts/oversell-demo.js: create an event with exactly 1 seat left, then
-   fire 50 booking requests at it at the same moment using Promise.all. Print
-   how many bookings succeeded and how many seats were sold.
+3. src/lib/mockPaymentGateway.js: an async charge() that returns success, or a
+   decline when asked. It never sees a card number.
 
-Do not fix any overselling yet. We want to see the problem first. Add
-"oversell" to package.json scripts. When you are done, list every file you
-changed and any rule from this prompt that you were unsure about.
-```
+4. Routes, with the same error shape as /health:
+   - POST /api/events and POST /api/events/:id/tiers
+   - POST /api/events/:id/publish
+   - GET /api/events (search, filter and sort through query parameters)
+   - POST /api/bookings (book tickets from a tier)
+   - POST /api/bookings/:reference/pay (success, or PAYMENT_DECLINED)
+   - POST /api/bookings/:reference/cancel (unpaid bookings only for now)
+   Until Build 7, the caller identifies themselves with an x-user-id header.
 
-### Prompt 2: fix it
+5. docs/api-examples.md: one curl example for every call, in the order
+   create, publish, book, pay.
 
-```text
-The demo shows more than one booking for the last seat. Fix it in the database,
-not in JavaScript.
+6. API tests with node:test that start the real server on a free port.
 
-- Reserve the seats with one atomic statement, for example
-  UPDATE ticket_tiers SET sold = sold + ? WHERE id = ? AND sold + ? <= capacity,
-  and use the number of changed rows to know whether we won the seat. If no
-  row changed, throw SOLD_OUT.
-- Do not use a lock variable, and do not check twice. Explain in two sentences
-  why those do not work.
-- Add test/oversell.test.js: 50 simultaneous bookings for 1 seat give exactly
-  1 success and 49 SOLD_OUT. The test must fail if the fix is removed.
-- Show the demo again with the numbers before and after.
-
-List every file you changed and anything you were unsure about.
+Rules: money is whole cents; a declined card leaves the booking pending; a
+booking can only be paid by the person who made it. Keep it simple. Do not add
+locks or transactions yet. When you are done, list every file you changed and
+any rule from this prompt that you were unsure about.
 ```
 
 ## Definition of done
 
 The Definition of done in [user-stories.md](user-stories.md) applies to every story in this build.
 
-[All milestones](milestones.md) · [Build 4](build-4.md) · [Build 6](build-6.md)
+[All milestones](milestones.md) · [Build 3](build-3.md) · [Build 5](build-5.md)
