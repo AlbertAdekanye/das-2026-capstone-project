@@ -28,6 +28,7 @@ const CONTENT_TYPES = {
 const STATUS_BY_CODE = {
   VALIDATION: 400,
   INVALID_JSON: 400,
+  INVALID: 400,
   INVALID_PATH: 400,
   UNAUTHENTICATED: 401,
   INVALID_CREDENTIALS: 401,
@@ -43,6 +44,8 @@ const STATUS_BY_CODE = {
   NOT_SOLD_OUT: 409,
   ALREADY_ON_WAITLIST: 409,
   OFFER_EXPIRED: 409,
+  DUPLICATE: 409,
+  RATE_LIMITED: 429,
 };
 
 // Sends a JSON response with the supplied HTTP status.
@@ -54,9 +57,13 @@ function sendJson(response, status, body) {
 }
 
 // Sends errors using one consistent JSON response format.
-function sendError(response, status, code, message) {
+function sendError(response, status, code, message, details = {}) {
   sendJson(response, status, {
-    error: { code, message },
+    error: {
+      code,
+      message,
+      ...(details && Object.keys(details).length > 0 ? { details } : {}),
+    },
   });
 }
 
@@ -243,6 +250,12 @@ export function createAppServer({
   }
 
   return createServer(async (request, response) => {
+    // Security headers apply to API responses and static files.
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('X-Frame-Options', 'DENY');
+    response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+
     try {
       const url = new URL(request.url, 'http://localhost');
 
@@ -315,6 +328,7 @@ export function createAppServer({
           STATUS_BY_CODE[error.code] ?? 400,
           error.code,
           error.message,
+          error.code === 'DUPLICATE' ? error.details : undefined,
         );
         return;
       }

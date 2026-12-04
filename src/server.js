@@ -7,11 +7,19 @@ import { registerApiRoutes } from './http/routes.js';
 import { createMockPaymentGateway } from './lib/mockPaymentGateway.js';
 import { createSqliteRepository } from './repositories/sqlite.js';
 import { createBookingService } from './services/bookingService.js';
+import { createCheckinService } from './services/checkinService.js';
 import { createEventService } from './services/eventService.js';
 import { createSeatService } from './services/seatService.js';
 import { createWaitlistService } from './services/waitlistService.js';
 import { createMaintenanceJob } from './services/maintenanceService.js';
-import { AUTH_SECRET, DATABASE_PATH, PORT, WAITLIST_OFFER_DURATION_MS, MAINTENANCE_INTERVAL_MS } from './config.js';
+import {
+  AUTH_SECRET,
+  TICKET_TOKEN_SECRET,
+  DATABASE_PATH,
+  PORT,
+  WAITLIST_OFFER_DURATION_MS,
+  MAINTENANCE_INTERVAL_MS,
+} from './config.js';
 import { createAuthService } from './services/authService.js';
 import { systemClock } from './lib/clock.js';
 
@@ -31,6 +39,7 @@ export function createTicketingServer({
   // The secret used to sign authentication tokens.
   // Tests can supply their own secret.
   authSecret = AUTH_SECRET ?? randomBytes(32).toString('hex'),
+  ticketTokenSecret = TICKET_TOKEN_SECRET,
 
   // Optional frontend static-file configuration.
   // Defaults preserve the existing public directory behaviour.
@@ -57,6 +66,13 @@ export function createTicketingServer({
     paymentGateway,
     now: () => clock.now(),
     onSeatsFreed: seatService.offerNext,
+    ticketTokenSecret,
+  });
+
+  const checkinService = createCheckinService({
+    repository,
+    ticketTokenSecret,
+    now: () => clock.now(),
   });
 
   const authService = createAuthService({
@@ -69,7 +85,9 @@ export function createTicketingServer({
     eventService,
     bookingService,
     waitlistService,
+    checkinService,
     authService,
+    now: () => clock.now(),
     authSecret,
   });
 
@@ -115,6 +133,14 @@ export function createTicketingServer({
 // The SPA fallback allows React Router to handle frontend URLs such as
 // /events/evt-lagos-tech instead of returning a 404.
 export function startServer(port = PORT, databasePath = DATABASE_PATH) {
+  if (
+    typeof TICKET_TOKEN_SECRET !== 'string' ||
+    TICKET_TOKEN_SECRET.length < 16
+  ) {
+    throw new Error(
+      'TICKET_TOKEN_SECRET must be set to a string of at least 16 characters',
+    );
+  }
   // Create the persistent SQLite repository.
   const repository = createSqliteRepository({
     path: databasePath,

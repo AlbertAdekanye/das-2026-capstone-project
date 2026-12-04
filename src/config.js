@@ -17,6 +17,10 @@ export const DATABASE_PATH = process.env.DATABASE_PATH || DEFAULT_DATABASE_PATH;
 // a restart.
 export const AUTH_SECRET = process.env.AUTH_SECRET || undefined;
 
+// Build 9: separate secret for signing ticket QR tokens.
+export const TICKET_TOKEN_SECRET =
+  process.env.TICKET_TOKEN_SECRET || undefined;
+
 // Build 8: waitlist offer and maintenance timing.
 export const WAITLIST_OFFER_DURATION_MS = Number(
   process.env.WAITLIST_OFFER_DURATION_MS || 5 * 60 * 1000,

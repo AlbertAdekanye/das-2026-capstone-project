@@ -50,6 +50,16 @@ export function openDatabase(path = MEMORY) {
     db.exec('ALTER TABLE bookings ADD COLUMN refund_amount_cents INTEGER');
   }
 
+  // Build 9: record when a paid booking is checked in.
+  if (!bookingColumns.includes('checked_in_at')) {
+    db.exec('ALTER TABLE bookings ADD COLUMN checked_in_at TEXT');
+  }
+
+  bookingColumns = db
+    .prepare('PRAGMA table_info(bookings)')
+    .all()
+    .map((column) => column.name);
+
   // Rebuild older bookings tables to allow the expired status.
   // Existing booking records and their payment/refund details are preserved.
   const bookingTable = db
@@ -76,7 +86,8 @@ export function openDatabase(path = MEMORY) {
           created_at TEXT NOT NULL,
           paid_at TEXT,
           cancelled_at TEXT,
-          refund_amount_cents INTEGER
+          refund_amount_cents INTEGER,
+          checked_in_at TEXT
         );
 
         INSERT INTO bookings_new (
@@ -92,7 +103,8 @@ export function openDatabase(path = MEMORY) {
           created_at,
           paid_at,
           cancelled_at,
-          refund_amount_cents
+          refund_amount_cents,
+          checked_in_at
         )
         SELECT
           id,
@@ -107,7 +119,8 @@ export function openDatabase(path = MEMORY) {
           created_at,
           paid_at,
           cancelled_at,
-          refund_amount_cents
+          refund_amount_cents,
+          checked_in_at
         FROM bookings;
 
         DROP TABLE bookings;

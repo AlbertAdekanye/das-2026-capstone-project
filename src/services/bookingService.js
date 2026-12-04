@@ -12,6 +12,7 @@ import { newId, referenceCode } from '../domain/ids.js';
 import { requireQuantity, requireText, soldOutError } from '../domain/validation.js';
 import { calculateRefund } from '../domain/refundPolicy.js';
 import { requireActor } from './eventService.js';
+import { signTicketToken } from '../lib/ticketToken.js';
 
 export const BOOKING_HOLD_DURATION_MS = 10 * 60 * 1000;
 
@@ -20,7 +21,13 @@ function toPublicBooking(booking) {
   return visible;
 }
 
-export function createBookingService({ repository, paymentGateway, now = () => new Date(), onSeatsFreed }) {
+export function createBookingService({
+  repository,
+  paymentGateway,
+  now = () => new Date(),
+  onSeatsFreed,
+  ticketTokenSecret,
+}) {
 
   async function expireIfDue(booking) {
     if (booking.status !== 'pending') {
@@ -164,6 +171,15 @@ export function createBookingService({ repository, paymentGateway, now = () => n
 
           return {
             ...toPublicBooking(booking),
+            ...(booking.status === 'paid' && ticketTokenSecret
+              ? {
+                  ticketToken: signTicketToken(
+                    booking.reference,
+                    ticketTokenSecret,
+                    { now: () => now().getTime() },
+                  ),
+                }
+              : {}),
             event: event && {
               title: event.title,
               city: event.city,

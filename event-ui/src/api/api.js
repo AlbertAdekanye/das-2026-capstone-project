@@ -58,6 +58,7 @@ async function request(path, { method = 'GET', body } = {}) {
     throw Object.assign(new Error(message), {
       status: response.status,
       code,
+      details: data?.error?.details,
     });
   }
 
@@ -225,4 +226,13 @@ export function unpublishEvent(eventId) {
     `/api/events/${encodeURIComponent(eventId)}/unpublish`,
     { method: 'POST' },
   );
+}
+
+// Check in a ticket using its signed QR token.
+// POST /api/checkin
+export function checkInTicket({ token, eventId }) {
+  return request('/api/checkin', {
+    method: 'POST',
+    body: { token, eventId },
+  });
 }

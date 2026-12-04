@@ -68,3 +68,72 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - `npm test`: 233 passed, 0 failed.
 - Production build completed successfully, with a non-fatal bundle-size warning.
 - Production browser checks confirmed the homepage, event routes and booking/payment flow worked.
+
+## Build 7
+
+### Prompt 1: Implement authentication, authorization and user roles
+- **What I asked:** Implement the Build 7 backend requirements in `docs/build-7.md`: user signup and login, secure password hashing with scrypt, signed authentication tokens, organizer/attendee/staff roles, ownership checks and protected API routes.
+- **What came back:** Authentication services, password hashing, token generation and verification, role-based authorization, ownership validation, protected routes and automated tests for authentication and access control.
+- **What was wrong (or "nothing"):** Authentication needed more than checking whether a token existed. I verified that invalid tokens, modified token payloads, unsupported signing algorithms and expired tokens were rejected. I also tested that attendees could not access organizer-only operations and users could not access another user's bookings.
+
+### Prompt 2: Connect the React frontend to the real Build 7 API
+- **What I asked:** Replace the remaining mock-data behaviour with real API integration and implement the login, attendee ticket and organizer dashboard experiences, including loading, error and empty states.
+- **What came back:** Login and account integration, role-aware navigation, real API requests, attendee booking views, organizer event management and frontend handling for loading, errors and empty results.
+- **What was wrong (or "nothing"):** The initial connected frontend displayed "No events found" because the SQLite database did not contain published events. The events visible in the old mock data were not automatically available through the real API. I seeded test events into the database and verified that the frontend displayed the actual API data. I also checked that an attendee received an authorization error when attempting to access the organizer dashboard.
+
+### Verification
+- Verified invalid bearer tokens returned HTTP 401 with `UNAUTHENTICATED`.
+- Tested role restrictions between attendee and organizer accounts.
+- Verified real event data appeared in the frontend after database seeding.
+- Tested booking display and declined-payment retry behaviour.
+- Automated backend tests covered password hashing, token validation, roles and ownership checks.
+- Created and pushed the Build 7 pull request: #53.
+
+### Build 7 Outcome
+Authentication, role-based access control and real API integration were implemented. The frontend was connected to the backend, and Build 7 was submitted for review through Pull Request #53.
+
+## Build 8
+
+### Prompt 1: Implement refunds, waitlist management and automatic expiry
+- **What I asked:** Implement the Build 8 requirements for booking refunds, attendee waitlists, waitlist offers, booking expiry and background maintenance, with support in both SQLite and in-memory repositories and automated tests.
+- **What came back:** A refund policy, idempotent refund processing, waitlist registration and acceptance, expiring offers, automatic release of seats from expired bookings, background maintenance, updated API routes and OpenAPI documentation, and expanded repository and service tests.
+- **What was wrong (or "nothing"):** The implementation needed stronger consistency checks around waitlist transitions. An offer must not be accepted or expired if its associated waitlist entry is no longer in the expected `offered` state. I added checks in both repositories to prevent inconsistent transitions and ensure failed operations roll back safely.
+
+### Prompt 2: Review Build 8 reliability and edge cases
+- **What I asked:** Review the Build 8 implementation, particularly booking cancellation and refunds, payment idempotency, waitlist ownership, FIFO offer handling, booking expiry, database migration and background maintenance.
+- **What came back:** A review of the booking service, waitlist service, maintenance service, server wiring, SQLite migration and schema. The review confirmed that the main state transitions and service connections were in place and identified a maintenance reliability concern.
+- **What was wrong (or "nothing"):** If processing one expired booking fails, the current maintenance run stops processing the remaining bookings and waitlist offers. The next scheduled run can retry them, so this was treated as a reliability improvement rather than a release blocker. The review also confirmed that the production maintenance timer is cleared when the server closes.
+
+### Verification
+- `npm test`: 282 passed, 0 failed across 57 test suites.
+- `npm run build --prefix .\event-ui`: production build completed successfully.
+- `git diff --check`: passed.
+- Committed as `b07b111` with message `feat: add refunds and ticket waitlist management`.
+- Pushed `build-8` to GitHub.
+- Created Pull Request #54 targeting `main`.
+
+### Build 8 Outcome
+Refunds, waitlist management, booking expiry and background maintenance were implemented and locally verified. The Build 8 branch was pushed successfully and submitted for review.
+
+## Build 9
+
+### Prompt 1: Implement signed QR ticket check-in
+- **What I asked:** Help implement secure QR ticket tokens, staff-only check-in, duplicate scan prevention, and concurrent request protection.
+- **What AI helped with:** Designed HMAC-SHA256 ticket tokens, check-in service validation, and atomic database updates.
+- **What I learned:** A QR code should not be trusted just because it contains a booking reference. Its signature must be verified on the server.
+
+### Prompt 2: Add API rate limiting and security headers
+- **What I asked:** Add protection against repeated login and check-in requests, and improve HTTP security headers.
+- **What AI helped with:** Implemented an IP-based rate limiter, security headers, and automated tests.
+- **What I learned:** Rate limiting should be enforced on the server, not just in the frontend.
+
+### Prompt 3: Integrate QR scanning into the frontend
+- **What I asked:** Display signed QR tickets in My Tickets and provide a staff scanning interface.
+- **What AI helped with:** Integrated QR generation, camera scanning, and the check-in API.
+- **What I learned:** Frontend scanning is only an input mechanism. The backend must make the final security decision.
+
+### What AI got wrong
+- **What happened:** An initial error-handling change exposed error details for every domain error, which changed existing SOLD_OUT API responses and caused regression test failures.
+- **How I caught it:** Existing API tests detected the unexpected response shape.
+- **How I fixed it:** Restricted additional error details to duplicate check-in responses, preserving the existing API contract.
+- **What I learned:** A new feature must not silently change established API behaviour. Regression tests are essential.

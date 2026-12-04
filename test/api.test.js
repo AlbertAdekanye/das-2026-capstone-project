@@ -10,6 +10,7 @@ import { createMockPaymentGateway } from '../src/lib/mockPaymentGateway.js';
 import { createMemoryRepository } from '../src/repositories/memory.js';
 import { createSqliteRepository } from '../src/repositories/sqlite.js';
 import { signToken } from '../src/lib/token.js';
+import { signTicketToken } from '../src/lib/ticketToken.js';
 import { createClock } from '../src/lib/clock.js';
 
 const ORGANIZER = 'org-1';
@@ -22,6 +23,11 @@ let gateway;
 let clock;
 
 const SECRET = 'test-secret-test-secret';
+const TICKET_SECRET = 'ticket-test-secret-at-least-16';
+const STAFF_TOKEN = signToken(
+  { sub: 'staff-1', role: 'staff' },
+  SECRET,
+);
 // Every name in these tests becomes a user with a signed token. Names starting
 // with "org" are organizers, the rest are attendees.
 const tokenFor = (user) => signToken({ sub: user, role: user.startsWith('org') ? 'organizer' : 'attendee' }, SECRET);
@@ -45,6 +51,7 @@ for (const [name, makeRepository] of Object.entries(REPOSITORIES)) {
         repository: makeRepository(),
         paymentGateway: gateway,
         authSecret: SECRET,
+        ticketTokenSecret: TICKET_SECRET,
         clock,
       });
 
@@ -413,6 +420,194 @@ for (const [name, makeRepository] of Object.entries(REPOSITORIES)) {
       });
     });
 
+    describe('Build 9 QR ticket check-in API', () => {
+      async function paidTicket(daysUntilEvent = 10) {
+        const startsAt = new Date(
+          Date.now() + daysUntilEvent * 24 * 60 * 60 * 1000,
+        ).toISOString();
+
+        const { event, tier } = await publishedEventWithTier(
+          { priceCents: 2500, capacity: 5 },
+          { startsAt },
+        );
+
+        const booking = (await book(ADA, tier.id, 1)).body;
+        assert.equal((await pay(ADA, booking.reference)).status, 200);
+
+        return {
+          event,
+          booking,
+          ticketToken: signTicketToken(booking.reference, TICKET_SECRET),
+        };
+      }
+
+      it('allows staff to check in a valid paid ticket', async () => {
+        const { event, booking, ticketToken } = await paidTicket();
+
+        const result = await call('POST', '/api/checkin', {
+          token: STAFF_TOKEN,
+          body: { token: ticketToken, eventId: event.id },
+        });
+
+        assert.equal(result.status, 200);
+        assert.equal(result.body.reference, booking.reference);
+        assert.equal(result.body.eventId, event.id);
+        assert.equal(result.body.status, 'checked_in');
+        assert.ok(result.body.checkedInAt);
+      });
+
+      it('rejects forged ticket tokens and tickets for another event', async () => {
+        const { event, ticketToken } = await paidTicket();
+        const otherEvent = await publishedEventWithTier(
+          { priceCents: 2500, capacity: 5 },
+        );
+
+        const forgedToken =
+          ticketToken.slice(0, -1) +
+          (ticketToken.endsWith('A') ? 'B' : 'A');
+
+        assertError(
+          await call('POST', '/api/checkin', {
+            token: STAFF_TOKEN,
+            body: { token: forgedToken, eventId: event.id },
+          }),
+          400,
+          'INVALID',
+        );
+
+        assertError(
+          await call('POST', '/api/checkin', {
+            token: STAFF_TOKEN,
+            body: {
+              token: ticketToken,
+              eventId: otherEvent.event.id,
+            },
+          }),
+          400,
+          'INVALID',
+        );
+      });
+
+      it('rejects a ticket after its booking has been cancelled or refunded', async () => {
+        const { event, booking, ticketToken } = await paidTicket(10);
+
+        const cancelled = await call(
+          'POST',
+          `/api/bookings/${booking.reference}/cancel`,
+          { user: ADA },
+        );
+
+        assert.equal(cancelled.status, 200);
+        assert.ok(['cancelled', 'refunded'].includes(cancelled.body.status));
+
+        assertError(
+          await call('POST', '/api/checkin', {
+            token: STAFF_TOKEN,
+            body: { token: ticketToken, eventId: event.id },
+          }),
+          400,
+          'INVALID',
+        );
+      });
+
+      it('rejects attendee access and reports the timestamp on a duplicate scan', async () => {
+        const { event, ticketToken } = await paidTicket();
+
+        assertError(
+          await call('POST', '/api/checkin', {
+            user: ADA,
+            body: { token: ticketToken, eventId: event.id },
+          }),
+          403,
+          'FORBIDDEN',
+        );
+
+        const first = await call('POST', '/api/checkin', {
+          token: STAFF_TOKEN,
+          body: { token: ticketToken, eventId: event.id },
+        });
+
+        assert.equal(first.status, 200);
+
+        const second = await call('POST', '/api/checkin', {
+          token: STAFF_TOKEN,
+          body: { token: ticketToken, eventId: event.id },
+        });
+
+        assert.equal(second.status, 409);
+        assert.equal(second.body.error.code, 'DUPLICATE');
+        assert.equal(typeof second.body.error.details.checkedInAt, 'string');
+        assert.equal(
+          second.body.error.details.checkedInAt,
+          first.body.checkedInAt,
+        );
+      });
+
+      it('admits exactly one of two simultaneous scans', async () => {
+        const { event, ticketToken } = await paidTicket();
+
+        const scan = () => call('POST', '/api/checkin', {
+          token: STAFF_TOKEN,
+          body: { token: ticketToken, eventId: event.id },
+        });
+
+        const results = await Promise.all([scan(), scan()]);
+        const admitted = results.filter((result) => result.status === 200);
+        const rejected = results.filter((result) => result.status === 409);
+
+        assert.equal(admitted.length, 1);
+        assert.equal(rejected.length, 1);
+        assert.equal(rejected[0].body.error.code, 'DUPLICATE');
+        assert.equal(
+          rejected[0].body.error.details.checkedInAt,
+          admitted[0].body.checkedInAt,
+        );
+      });
+
+
+      it('rate limits login attempts after 10 requests from the same IP', async () => {
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          const result = await call('POST', '/api/auth/login', {
+            body: {},
+          });
+
+          assert.notEqual(result.status, 429);
+        }
+
+        const limited = await call('POST', '/api/auth/login', {
+          body: {},
+        });
+
+        assert.equal(limited.status, 429);
+        assert.equal(limited.body.error.code, 'RATE_LIMITED');
+      });
+
+      it('rate limits check-in attempts after 20 requests from the same IP', async () => {
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+          const result = await call('POST', '/api/checkin', {
+            token: STAFF_TOKEN,
+            body: {
+              token: 'invalid-ticket-token',
+              eventId: 'test-event',
+            },
+          });
+
+          assert.notEqual(result.status, 429);
+        }
+
+        const limited = await call('POST', '/api/checkin', {
+          token: STAFF_TOKEN,
+          body: {
+            token: 'invalid-ticket-token',
+            eventId: 'test-event',
+          },
+        });
+
+        assert.equal(limited.status, 429);
+        assert.equal(limited.body.error.code, 'RATE_LIMITED');
+      });
+
+    });
     describe('Build 8 waitlist API', () => {
       it('rejects joining before sell-out, prevents duplicates, and keeps lists private', async () => {
         const { tier } = await publishedEventWithTier({ capacity: 2 });
