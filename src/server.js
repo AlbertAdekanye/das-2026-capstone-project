@@ -16,6 +16,7 @@ import {
   AUTH_SECRET,
   TICKET_TOKEN_SECRET,
   DATABASE_PATH,
+  FRONTEND_ORIGIN,
   PORT,
   WAITLIST_OFFER_DURATION_MS,
   MAINTENANCE_INTERVAL_MS,
@@ -45,6 +46,7 @@ export function createTicketingServer({
   // Defaults preserve the existing public directory behaviour.
   publicDirectory,
   spaFallback = false,
+  frontendOrigin = FRONTEND_ORIGIN,
   enableMaintenance = false,
 } = {}) {
   const eventService = createEventService({ repository });
@@ -96,6 +98,7 @@ export function createTicketingServer({
     router,
     publicDirectory,
     spaFallback,
+    frontendOrigin,
   });
 
   if (enableMaintenance) {
@@ -141,7 +144,8 @@ export function startServer(port = PORT, databasePath = DATABASE_PATH) {
       'TICKET_TOKEN_SECRET must be set to a string of at least 16 characters',
     );
   }
-  // Create the persistent SQLite repository.
+
+  // Create the SQLite repository.
   const repository = createSqliteRepository({
     path: databasePath,
   });
@@ -151,6 +155,7 @@ export function startServer(port = PORT, databasePath = DATABASE_PATH) {
     repository,
     publicDirectory: REACT_BUILD_DIRECTORY,
     spaFallback: true,
+    frontendOrigin: FRONTEND_ORIGIN,
     enableMaintenance: true,
   });
 

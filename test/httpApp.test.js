@@ -162,4 +162,95 @@ describe('React SPA fallback', () => {
       error: { code: 'NOT_FOUND', message: 'API route not found' },
     });
   });
+
+  describe('CORS configuration', () => {
+    const allowedOrigin = 'https://example.vercel.app';
+
+    const server = createAppServer({
+      frontendOrigin: allowedOrigin,
+    });
+
+    let baseUrl;
+
+    before(async () => {
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+      });
+
+      baseUrl = `http://127.0.0.1:${server.address().port}`;
+    });
+
+    after(async () => {
+      await new Promise((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    });
+
+    it('allows requests from the configured frontend origin', async () => {
+      const response = await fetch(`${baseUrl}/health`, {
+        headers: {
+          Origin: allowedOrigin,
+        },
+      });
+
+      assert.equal(response.status, 200);
+      assert.equal(
+        response.headers.get('access-control-allow-origin'),
+        allowedOrigin,
+      );
+      assert.equal(response.headers.get('vary'), 'Origin');
+    });
+
+    it('does not allow requests from an unconfigured origin', async () => {
+      const response = await fetch(`${baseUrl}/health`, {
+        headers: {
+          Origin: 'https://malicious.example',
+        },
+      });
+
+      assert.equal(response.status, 200);
+      assert.equal(
+        response.headers.get('access-control-allow-origin'),
+        null,
+      );
+    });
+
+    it('handles allowed CORS preflight requests', async () => {
+      const response = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: allowedOrigin,
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'authorization,content-type',
+        },
+      });
+
+      assert.equal(response.status, 204);
+      assert.equal(
+        response.headers.get('access-control-allow-origin'),
+        allowedOrigin,
+      );
+      assert.equal(
+        response.headers.get('access-control-allow-methods'),
+        'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+      );
+      assert.equal(
+        response.headers.get('access-control-allow-headers'),
+        'Authorization, Content-Type',
+      );
+    });
+
+    it('rejects CORS preflight requests from unconfigured origins', async () => {
+      const response = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://malicious.example',
+          'Access-Control-Request-Method': 'POST',
+        },
+      });
+
+      assert.equal(response.status, 403);
+    });
+  });
 });

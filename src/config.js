@@ -21,6 +21,8 @@ export const AUTH_SECRET = process.env.AUTH_SECRET || undefined;
 export const TICKET_TOKEN_SECRET =
   process.env.TICKET_TOKEN_SECRET || undefined;
 
+export const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || undefined;
+
 // Build 8: waitlist offer and maintenance timing.
 export const WAITLIST_OFFER_DURATION_MS = Number(
   process.env.WAITLIST_OFFER_DURATION_MS || 5 * 60 * 1000,

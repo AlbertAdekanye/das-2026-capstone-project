@@ -5,6 +5,10 @@
 
 import { clearSession, loadSession, SESSION_EXPIRED } from './session.js';
 
+// Use the Render API URL in production.
+// When unset, use relative paths through the local Vite proxy.
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
+
 // Sends HTTP requests to the backend API.
 // Automatically attaches the logged-in user's token when available.
 async function request(path, { method = 'GET', body } = {}) {
@@ -12,7 +16,7 @@ async function request(path, { method = 'GET', body } = {}) {
   let response;
 
   try {
-    response = await fetch(path, {
+    response = await fetch(`${API_BASE_URL}${path}`, {
       method,
       headers: {
         // Protected routes require a Bearer token.

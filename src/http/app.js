@@ -240,6 +240,7 @@ export function createAppServer({
   router = new Router(),
   publicDirectory = DEFAULT_PUBLIC_DIRECTORY,
   spaFallback = false,
+  frontendOrigin = process.env.FRONTEND_ORIGIN,
 } = {}) {
   // Register the health endpoint if it has not already been registered.
   if (!router.match('GET', '/health')) {
@@ -250,6 +251,32 @@ export function createAppServer({
   }
 
   return createServer(async (request, response) => {
+      const origin = request.headers.origin;
+
+    if (frontendOrigin && origin === frontendOrigin) {
+      response.setHeader('Access-Control-Allow-Origin', frontendOrigin);
+      response.setHeader('Vary', 'Origin');
+      response.setHeader(
+        'Access-Control-Allow-Methods',
+        'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+      );
+      response.setHeader(
+        'Access-Control-Allow-Headers',
+        'Authorization, Content-Type',
+      );
+    }
+
+    if (request.method === 'OPTIONS') {
+      if (!frontendOrigin || origin !== frontendOrigin) {
+        response.writeHead(403);
+        response.end();
+        return;
+      }
+
+      response.writeHead(204);
+      response.end();
+      return;
+    }
     // Security headers apply to API responses and static files.
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('X-Frame-Options', 'DENY');
